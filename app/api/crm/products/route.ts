@@ -125,9 +125,12 @@ export async function GET(request: Request) {
       (suppliers || []).map((s) => [s.id, Number(s.markup_percent) || 0])
     );
 
+    const DEFAULT_MARKUP_PERCENT = 63;
+
     const calcCostPrice = (salePrice: number, markupPercent: number): number => {
-      if (salePrice <= 0 || markupPercent <= 0) return 0;
-      return Number((salePrice / (1 + markupPercent / 100)).toFixed(2));
+      if (salePrice <= 0) return 0;
+      const effectiveMarkup = markupPercent > 0 ? markupPercent : DEFAULT_MARKUP_PERCENT;
+      return Number((salePrice / (1 + effectiveMarkup / 100)).toFixed(2));
     };
 
     const items: Array<{
