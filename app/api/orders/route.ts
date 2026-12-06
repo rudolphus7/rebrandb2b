@@ -216,6 +216,71 @@ export async function POST(req: Request) {
       });
     }
 
+    // Forward order to Centrum CRM v2 if configured
+    const crmWebhookUrl = process.env.CENTRUM_WEBHOOK_URL;
+    const crmWebhookSecret =
+      process.env.CENTRUM_WEBHOOK_SECRET || process.env.CRM_API_KEY || '';
+
+    if (crmWebhookUrl) {
+      try {
+        const noteParts = [
+          delivery.comment ? String(delivery.comment).trim() : '',
+          delivery.payment ? `Оплата: ${String(delivery.payment)}` : '',
+          bonusesToUse > 0 ? `Списано бонусів: ${bonusesToUse} грн` : '',
+        ].filter(Boolean);
+
+        const crmPayload = {
+          externalId: `ORD-${newOrder.id}`,
+          client: {
+            name: String(delivery.fullName || userEmail || 'B2B Клієнт'),
+            phone: String(delivery.phone || ''),
+            email: userEmail,
+            companyName: String(delivery.company || ''),
+            edrpou: String(delivery.edrpou || ''),
+            clientType: 'b2b',
+          },
+          deliveryCity: String(delivery.city || ''),
+          deliveryWarehouse: String(delivery.warehouse || ''),
+          notes: noteParts.length > 0 ? noteParts.join(' | ') : null,
+          totalSum: payAmount,
+          items: verifiedItems.map((item) => {
+            const attrs: Record<string, string> = {};
+            if (item.color && item.color !== 'Standard') attrs['Колір'] = item.color;
+            if (item.size && item.size !== 'One Size') attrs['Розмір'] = item.size;
+            if (item.vendorArticle) attrs['Артикул'] = item.vendorArticle;
+            if (item.branding?.enabled) {
+              attrs['Брендування'] = `${item.branding.method} (${item.branding.placement}, ${item.branding.size})`;
+            }
+            return {
+              name: item.title,
+              sku: item.vendorArticle || undefined,
+              qty: item.quantity,
+              unitPrice: item.price + (item.branding?.price || 0),
+              attributes: attrs,
+            };
+          }),
+        };
+
+        const crmRes = await fetch(crmWebhookUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': crmWebhookSecret,
+          },
+          body: JSON.stringify(crmPayload),
+          signal: AbortSignal.timeout(8000),
+        });
+
+        if (!crmRes.ok) {
+          console.error(
+            `⚠️ [CRM SYNC] Centrum webhook returned ${crmRes.status}`
+          );
+        }
+      } catch (crmErr) {
+        console.error('⚠️ [CRM SYNC] Failed to forward order to Centrum:', crmErr);
+      }
+    }
+
     return NextResponse.json({
       success: true,
       order: newOrder,

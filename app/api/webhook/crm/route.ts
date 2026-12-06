@@ -46,13 +46,21 @@ export async function POST(request: Request) {
     // Мапимо статуси CRM на статуси нашого сайту
     // Ліва частина - як називає CRM, Права частина - як називає наш Сайт (в базі)
     const statusMap: Record<string, string> = {
-        "new": "new",             // Нове
-        "in_process": "processing", // В обробці
-        "sent": "shipped",        // Відправлено
-        "done": "completed",      // Виконано
-        "success": "completed",   // (на всяк випадок)
-        "cancel": "cancelled",    // Скасовано
-        "fail": "cancelled"       // (на всяк випадок)
+        "new": "new",
+        "in_process": "processing",
+        "in_progress": "processing",
+        "processing": "processing",
+        "production": "processing",
+        "packed": "processing",
+        "sent": "shipped",
+        "shipped": "shipped",
+        "done": "completed",
+        "completed": "completed",
+        "success": "completed",
+        "cancel": "cancelled",
+        "cancelled": "cancelled",
+        "canceled": "cancelled",
+        "fail": "cancelled"
     };
 
     const siteStatus = statusMap[status] || status; // Якщо немає в мапі, пишемо як є
