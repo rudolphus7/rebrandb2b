@@ -2,6 +2,43 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+function buildVariantTitle(baseTitle: string, color?: string | null, size?: string | null): string {
+  const parts: string[] = [];
+  const cleanColor = (color || '').trim();
+  const cleanSize = (size || '').trim();
+
+  if (cleanColor && cleanColor.toLowerCase() !== 'standard') {
+    parts.push(cleanColor);
+  }
+  if (cleanSize && cleanSize.toLowerCase() !== 'one size') {
+    parts.push(cleanSize);
+  }
+
+  return parts.length > 0 ? `${baseTitle} (${parts.join(', ')})` : baseTitle;
+}
+
+function buildVariantSku(
+  variantSku?: string | null,
+  supplierSku?: string | null,
+  baseSku?: string | null,
+  color?: string | null,
+  size?: string | null
+): string | null {
+  const direct = (variantSku || supplierSku || '').trim();
+  if (direct) return direct;
+
+  const base = (baseSku || '').trim();
+  if (!base) return null;
+
+  const suffix = [color, size]
+    .map((s) => (s || '').trim())
+    .filter((s) => s && s.toLowerCase() !== 'standard' && s.toLowerCase() !== 'one size')
+    .join('-');
+
+  return suffix ? `${base}-${suffix}` : base;
+}
 
 export async function GET(request: Request) {
   const apiKey = request.headers.get('x-api-key');
@@ -22,14 +59,19 @@ export async function GET(request: Request) {
   }
 
   try {
+    const { searchParams } = new URL(request.url);
+    const page = Math.max(0, Number(searchParams.get('page') || 0) || 0);
+    const limit = Math.min(100, Math.max(10, Number(searchParams.get('limit') || 25) || 25));
+    const from = page * limit;
+    const to = from + limit - 1;
+
     const [{ data: products, error: prodErr }, { data: categories }] =
       await Promise.all([
         supabaseAdmin
           .from('products')
-          .select(
-            'id, title, slug, base_price, vendor_article, brand, image_url, category_id'
-          )
-          .order('title', { ascending: true }),
+          .select('id, title, slug, base_price, vendor_article, category_id')
+          .order('id', { ascending: true })
+          .range(from, to),
         supabaseAdmin.from('categories').select('id, name'),
       ]);
 
@@ -40,22 +82,96 @@ export async function GET(request: Request) {
       );
     }
 
+    const rows = products || [];
+    const productIds = rows.map((p) => p.id);
+
+    const variantsByProduct = new Map<
+      string,
+      Array<{
+        color?: string | null;
+        size?: string | null;
+        price?: number | null;
+        sku?: string | null;
+        supplier_sku?: string | null;
+      }>
+    >();
+
+    if (productIds.length > 0) {
+      const vPageSize = 1000;
+      for (let vFrom = 0; vFrom < 10000; vFrom += vPageSize) {
+        const { data: variants } = await supabaseAdmin
+          .from('product_variants')
+          .select('product_id, color, size, price, sku, supplier_sku')
+          .in('product_id', productIds)
+          .range(vFrom, vFrom + vPageSize - 1);
+
+        if (!variants || variants.length === 0) break;
+
+        for (const v of variants) {
+          const list = variantsByProduct.get(v.product_id) || [];
+          list.push(v);
+          variantsByProduct.set(v.product_id, list);
+        }
+
+        if (variants.length < vPageSize) break;
+      }
+    }
+
     const catMap = new Map(
       (categories || []).map((c) => [c.id, String(c.name || '')])
     );
 
-    const items = (products || []).map((p) => ({
-      id: p.id,
-      title: String(p.title || '').trim(),
-      sku: String(p.vendor_article || p.slug || '').trim() || null,
-      price: Number(p.base_price) || 0,
-      category: (p.category_id && catMap.get(p.category_id)) || 'B2B Каталог',
-      brand: p.brand || null,
-      imageUrl: p.image_url || null,
-    }));
+    const items: Array<{
+      title: string;
+      sku: string | null;
+      price: number;
+      category: string;
+    }> = [];
+
+    for (const p of rows) {
+      const baseTitle = String(p.title || '').trim();
+      if (!baseTitle) continue;
+
+      const basePrice = Number(p.base_price) || 0;
+      const baseSku = String(p.vendor_article || p.slug || '').trim() || null;
+      const category = (p.category_id && catMap.get(p.category_id)) || 'B2B Каталог';
+      const variants = variantsByProduct.get(p.id) || [];
+
+      if (variants.length === 0) {
+        items.push({
+          title: baseTitle,
+          sku: baseSku,
+          price: basePrice,
+          category,
+        });
+        continue;
+      }
+
+      const seenVariantKeys = new Set<string>();
+      for (const v of variants) {
+        const title = buildVariantTitle(baseTitle, v.color, v.size);
+        const sku = buildVariantSku(v.sku, v.supplier_sku, baseSku, v.color, v.size);
+        const dedupKey = `${(sku || '').toLowerCase()}::${title.toLowerCase()}`;
+        if (seenVariantKeys.has(dedupKey)) continue;
+        seenVariantKeys.add(dedupKey);
+
+        const price =
+          typeof v.price === 'number' && v.price > 0 ? v.price : basePrice;
+
+        items.push({
+          title,
+          sku,
+          price,
+          category,
+        });
+      }
+    }
 
     return NextResponse.json({
       success: true,
+      page,
+      limit,
+      hasMore: rows.length === limit,
       total: items.length,
       products: items,
     });

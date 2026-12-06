@@ -54,7 +54,7 @@ export async function POST(req: Request) {
 
     const { data: dbProducts, error: productsError } = await supabaseAdmin
       .from('products')
-      .select('id, title, slug, base_price, vendor_article, image_url, product_variants(color, size, price)')
+      .select('id, title, slug, base_price, vendor_article, image_url, product_variants(color, size, price, sku, supplier_sku)')
       .in('id', productIds);
 
     if (productsError || !dbProducts) {
@@ -82,7 +82,7 @@ export async function POST(req: Request) {
 
       const variants = Array.isArray(dbProduct.product_variants) ? dbProduct.product_variants : [];
       const matchedVariant = variants.find(
-        (v: { color?: string; size?: string; price?: number }) =>
+        (v: { color?: string; size?: string; price?: number; sku?: string; supplier_sku?: string }) =>
           (!item.color || v.color === item.color) && (!item.size || v.size === item.size)
       );
 
@@ -129,7 +129,7 @@ export async function POST(req: Request) {
         quantity,
         color: item.color || 'Standard',
         size: item.size || 'One Size',
-        vendorArticle: dbProduct.vendor_article,
+        vendorArticle: matchedVariant?.sku || matchedVariant?.supplier_sku || dbProduct.vendor_article,
         ...(verifiedBranding ? { branding: verifiedBranding } : {}),
       });
     }
