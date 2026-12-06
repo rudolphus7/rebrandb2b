@@ -65,14 +65,15 @@ export async function GET(request: Request) {
     const from = page * limit;
     const to = from + limit - 1;
 
-    const [{ data: products, error: prodErr }, { data: categories }] =
+    const [{ data: products, error: prodErr }, { data: categories }, { data: suppliers }] =
       await Promise.all([
         supabaseAdmin
           .from('products')
-          .select('id, title, slug, base_price, vendor_article, category_id')
+          .select('id, title, slug, base_price, vendor_article, brand, category_id, supplier_id')
           .order('id', { ascending: true })
           .range(from, to),
         supabaseAdmin.from('categories').select('id, name'),
+        supabaseAdmin.from('suppliers').select('id, markup_percent'),
       ]);
 
     if (prodErr) {
@@ -120,12 +121,22 @@ export async function GET(request: Request) {
     const catMap = new Map(
       (categories || []).map((c) => [c.id, String(c.name || '')])
     );
+    const supplierMarkupMap = new Map(
+      (suppliers || []).map((s) => [s.id, Number(s.markup_percent) || 0])
+    );
+
+    const calcCostPrice = (salePrice: number, markupPercent: number): number => {
+      if (salePrice <= 0 || markupPercent <= 0) return 0;
+      return Number((salePrice / (1 + markupPercent / 100)).toFixed(2));
+    };
 
     const items: Array<{
       title: string;
       sku: string | null;
       price: number;
+      costPrice: number;
       category: string;
+      brand: string | null;
     }> = [];
 
     for (const p of rows) {
@@ -135,6 +146,10 @@ export async function GET(request: Request) {
       const basePrice = Number(p.base_price) || 0;
       const baseSku = String(p.vendor_article || p.slug || '').trim() || null;
       const category = (p.category_id && catMap.get(p.category_id)) || 'B2B Каталог';
+      const brand = p.brand ? String(p.brand).trim() || null : null;
+      const markupPercent = p.supplier_id
+        ? supplierMarkupMap.get(p.supplier_id) || 0
+        : 0;
       const variants = variantsByProduct.get(p.id) || [];
 
       if (variants.length === 0) {
@@ -142,7 +157,9 @@ export async function GET(request: Request) {
           title: baseTitle,
           sku: baseSku,
           price: basePrice,
+          costPrice: calcCostPrice(basePrice, markupPercent),
           category,
+          brand,
         });
         continue;
       }
@@ -162,7 +179,9 @@ export async function GET(request: Request) {
           title,
           sku,
           price,
+          costPrice: calcCostPrice(price, markupPercent),
           category,
+          brand,
         });
       }
     }
